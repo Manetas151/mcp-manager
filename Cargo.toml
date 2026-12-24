@@ -1,5 +1,5 @@
 [package]
-name = "mcp-hub"
+name = "mcp-manager"
 version = "0.1.0"
 edition = "2024"
 description = "Manage local MCP (Model Context Protocol) servers from the command line."

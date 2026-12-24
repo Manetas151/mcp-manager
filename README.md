@@ -1,4 +1,4 @@
-# mcp-hub (`mcpm`)
+# mcp manager (`mcpm`)
 
 A small CLI that manages local MCP (Model Context Protocol) servers on macOS.
 Instead of hunting for folders and opening many terminals, keep every server in
