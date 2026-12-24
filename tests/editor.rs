@@ -128,7 +128,7 @@ fn add_registers_python_project_in_current_folder() {
     assert!(text.contains("Proposed entry for ~/.mcpm/servers.yaml:"), "{text}");
     assert!(
         text.contains(&format!(
-            "Added email-mcp to {}",
+            "Added 'email-mcp' to {}",
             home.config_path().display()
         )),
         "{text}"

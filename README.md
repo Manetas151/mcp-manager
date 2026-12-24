@@ -55,6 +55,8 @@ mcpm down --all         # stop every running server
 mcpm tools my-api       # list a server's tools (name + description)
 mcpm logs my-api        # print the last 50 lines of a server's log
 mcpm add                # register the MCP server project in the current folder
+mcpm add --opencode     # register here and also add to OpenCode's config
+mcpm add --claude       # ...and/or --claudecode for Claude Code
 mcpm edit               # edit the config in your editor
 ```
 
@@ -105,6 +107,45 @@ to the server's `args` **for that launch only** — they are never written to
 `~/.mcpm/servers.yaml` or to the state file. Handy for values that change per
 run, such as a port, an environment name, or a project folder. Use `--` to
 pass parameters that begin with a dash.
+
+#### Adding to other apps
+
+`mcpm add` can mirror the same server definition into other apps' MCP
+configs. The flags are long-only and combinable: `--opencode`, `--claude`
+(Claude Desktop), `--claudecode` (Claude Code).
+
+Run inside a server repo, `mcpm add --opencode` writes `~/.mcpm/servers.yaml`
+and the app config — the confirmation preview lists every file that will be
+touched, and `--yes` covers both. From any other folder, `mcpm add <name>`
+with a flag copies an already-configured server into the app config(s) only,
+leaving `servers.yaml` untouched; an unknown name is a clean error. (A
+detectable project in the current folder always registers normally.)
+
+Where the entries land:
+
+- **OpenCode** — `~/.config/opencode/opencode.json`, under `mcp.servers`:
+  local entries are `{type: "local", command, cwd?, environment?}`, remote
+  entries `{type: "remote", url}`.
+- **Claude Desktop** — under `mcpServers` of
+  `~/Library/Application Support/Claude/claude_desktop_config.json`: stdio
+  only, `{command, args, env?}`. An http server is rejected with a clean
+  error before anything is written — that file takes no URL entries, and
+  remote servers belong in Claude Desktop's Connectors UI.
+- **Claude Code** — `~/.claude.json` (the file `claude mcp add --scope user`
+  writes to), under top-level `mcpServers`: the same stdio shape, remote
+  entries `{type: "http", url}`.
+
+Claude Desktop and Claude Code have no native `cwd` field, so an entry with
+a `cwd` becomes `sh -c "cd '<cwd>' && exec ..."` (with POSIX quote
+escaping); OpenCode gets the native `cwd`. `env` is written only when
+non-empty.
+
+All writes merge, never regenerate: a same-name entry is overwritten, every
+other key and entry is preserved, and a missing file is created from `{}`. A
+corrupt file fails cleanly and is left untouched. On success each write
+prints `Added '<name>' to ...`. `servers.yaml` goes first, then the app
+configs in order opencode → Claude Desktop → claude code; if a later write
+fails, the error names what was already written.
 
 ### Listing tools
 

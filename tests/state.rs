@@ -68,7 +68,10 @@ fn up_replaces_a_stale_state_entry() {
     let output = mcpm(&home, &["up", "alpha"]);
     assert!(output.status.success(), "{}", output_text(&output));
     let pid = home.read_state()["alpha"]["pid"].as_i64().expect("pid");
-    assert_ne!(pid, ghost as i64, "up must replace the stale entry with a live pid");
+    assert_ne!(
+        pid, ghost as i64,
+        "up must replace the stale entry with a live pid"
+    );
     assert!(common::pid_alive(pid as i32));
 }
 
@@ -85,7 +88,10 @@ fn corrupted_state_json_does_not_crash_ls() {
     let text = output_text(&output);
     assert!(!text.contains("Traceback"), "unhandled traceback:\n{text}");
     assert!(
-        output.status.code().is_some_and(|code| (0..=2).contains(&code)),
+        output
+            .status
+            .code()
+            .is_some_and(|code| (0..=2).contains(&code)),
         "unexpected exit code: {text}"
     );
 }
@@ -117,7 +123,10 @@ fn missing_servers_key_is_handled() {
     let text = output_text(&output);
     assert!(!text.contains("Traceback"), "unhandled traceback:\n{text}");
     assert!(
-        output.status.code().is_some_and(|code| (0..=2).contains(&code)),
+        output
+            .status
+            .code()
+            .is_some_and(|code| (0..=2).contains(&code)),
         "unexpected exit code: {text}"
     );
 }

@@ -11,7 +11,10 @@ use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "mcpm", about = "Manage local MCP (Model Context Protocol) servers.")]
+#[command(
+    name = "mcpm",
+    about = "Manage local MCP (Model Context Protocol) servers."
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -55,12 +58,28 @@ enum Command {
         name: String,
     },
     /// Register the MCP server project in the current folder.
+    ///
+    /// With --opencode/--claude/--claudecode, the server is also written into
+    /// that app's MCP config (~/.config/opencode/opencode.json,
+    /// ~/Library/Application Support/Claude/claude_desktop_config.json, or
+    /// ~/.claude.json). From a folder that is not a server project,
+    /// `mcpm add NAME --opencode` copies an already-configured server into
+    /// the app config(s) only.
     Add {
         /// Server name (defaults to the folder name).
         name: Option<String>,
         /// Skip the confirmation prompt.
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Also write the server into OpenCode's config.
+        #[arg(long)]
+        opencode: bool,
+        /// Also write the server into Claude Desktop's config.
+        #[arg(long)]
+        claude: bool,
+        /// Also write the server into Claude Code's user config.
+        #[arg(long)]
+        claudecode: bool,
     },
     /// Edit the config in your editor.
     Edit,
@@ -87,7 +106,13 @@ fn run(command: Command) -> Result<()> {
         Command::Down { name, all } => commands::down::run(name, all),
         Command::Logs { name } => commands::logs::run(&name),
         Command::Tools { name } => commands::tools::run(&name),
-        Command::Add { name, yes } => commands::add::run(name, yes),
+        Command::Add {
+            name,
+            yes,
+            opencode,
+            claude,
+            claudecode,
+        } => commands::add::run(name, yes, opencode, claude, claudecode),
         Command::Edit => commands::edit::run(),
     }
 }

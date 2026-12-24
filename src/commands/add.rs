@@ -2,6 +2,12 @@
 //! propose a `servers.yaml` entry, and (after confirmation) write it with a
 //! byte-preserving text upsert.
 //!
+//! With `--opencode`/`--claude`/`--claudecode` the same server definition is
+//! additionally written into that app's MCP config (see
+//! [`crate::commands::app_config`]); from a folder that is not a server
+//! project, `mcpm add NAME --opencode` copies an already-configured server
+//! into the app config(s) only.
+//!
 //! Ported from the Python CLI's `add` command (cli.py): project detection
 //! (`pyproject.toml` / `package.json`), launch-candidate ranking, http
 //! transport detection, name sanitization with collision handling, the
@@ -15,6 +21,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, anyhow, bail};
 use regex::Regex;
 
+use crate::commands::app_config;
 use crate::config;
 
 /// Marker files `add` inspects in the current folder.
@@ -1104,12 +1111,27 @@ fn resolve_launch_command(
     Ok((shlex_or_fail(raw.trim())?, Vec::new()))
 }
 
-/// `mcpm add [NAME] [--yes]` — register the MCP server project in the
-/// current folder.
-pub fn run(name: Option<String>, yes: bool) -> Result<()> {
+/// `mcpm add [NAME] [--yes] [--opencode] [--claude] [--claudecode]` —
+/// register the MCP server project in the current folder.
+pub fn run(
+    name: Option<String>,
+    yes: bool,
+    opencode: bool,
+    claude: bool,
+    claudecode: bool,
+) -> Result<()> {
     let project_dir = std::env::current_dir().context("cannot determine the current directory")?;
     let detection = detect_project(&project_dir);
     if detection.kind.is_empty() {
+        // Usage 2: from a folder that is not a server project,
+        // `add NAME --opencode/--claude/--claudecode` copies an
+        // already-configured server into the app config(s) without touching
+        // servers.yaml.
+        if opencode || claude || claudecode {
+            if let Some(name) = name.as_deref().filter(|name| !name.is_empty()) {
+                return register_existing_server(name, opencode, claude, claudecode);
+            }
+        }
         bail!(
             "no MCP server project detected in {} (expected {} or {}); \
 cd into the server's folder, or use 'mcpm edit' to add manually",
@@ -1215,6 +1237,37 @@ make sure this really is an MCP server."
     for line in render_entry_block(&server_name, &entry) {
         print!("{line}");
     }
+    // Claude Desktop's config file is stdio-only: bail cleanly before any
+    // write when --claude is combined with a remote server, so
+    // servers.yaml and every app config stay untouched. This is a plain
+    // early failure — no partial-write context wrapping applies here.
+    if claude {
+        let server = server_from_entry(&server_name, &entry);
+        app_config::ensure_claude_desktop_supported(&server)?;
+    }
+    // Make the confirmation cover every write that --opencode/--claude/
+    // --claudecode add.
+    if opencode || claude || claudecode {
+        println!("This will also add '{server_name}' to:");
+        if opencode {
+            println!(
+                "  opencode ({})",
+                app_config::home_relative(&app_config::opencode_config_path())
+            );
+        }
+        if claude {
+            println!(
+                "  Claude Desktop ({})",
+                app_config::home_relative(&app_config::claude_config_path())
+            );
+        }
+        if claudecode {
+            println!(
+                "  claude code ({})",
+                app_config::home_relative(&app_config::claude_code_config_path())
+            );
+        }
+    }
 
     let mut edit_after = false;
     if !yes {
@@ -1282,7 +1335,18 @@ the config was left unchanged"
         );
     }
 
-    println!("Added {server_name} to {}", config_file.display());
+    println!("Added '{server_name}' to {}", config_file.display());
+    // --opencode/--claude/--claudecode: mirror the proposed entry into the
+    // app config(s). The entry comes from the definition this add built (the
+    // same data written to servers.yaml), not from re-loading the config:
+    // full schema validation there would let an unrelated invalid sibling
+    // entry fail the add after servers.yaml was already written. A failure
+    // here still leaves servers.yaml written, and the error says so.
+    if opencode || claude || claudecode {
+        let server = server_from_entry(&server_name, &entry);
+        write_app_configs(&server, opencode, claude, claudecode)
+            .with_context(|| "servers.yaml was already updated".to_string())?;
+    }
     if endpoint.is_some() {
         println!(
             "Registered as an http server — Next: mcpm up {server_name} · \
@@ -1298,4 +1362,105 @@ adjust with mcpm edit (http servers need transport: http and a url)"
         crate::commands::edit::open_config_in_editor()?;
     }
     Ok(())
+}
+
+/// `mcpm add NAME --opencode/--claude/--claudecode` from a folder that is
+/// not a server project: copy the configured server into the app config(s)
+/// only, with no servers.yaml write.
+fn register_existing_server(
+    name: &str,
+    opencode: bool,
+    claude: bool,
+    claudecode: bool,
+) -> Result<()> {
+    let servers = config::load_config()?;
+    let server = config::get_server(&servers, name)?;
+    // Claude Desktop is stdio-only: bail cleanly before writing any app
+    // config (nothing has been written yet at this point).
+    if claude {
+        app_config::ensure_claude_desktop_supported(server)?;
+    }
+    write_app_configs(server, opencode, claude, claudecode)
+}
+
+/// Write the server into each requested app's config in a fixed order:
+/// opencode, Claude Desktop, claude code. When a later app fails after
+/// earlier ones were written, the error carries a context line naming the
+/// configs already written, so the user knows about the partial state.
+fn write_app_configs(
+    server: &config::Server,
+    opencode: bool,
+    claude: bool,
+    claudecode: bool,
+) -> Result<()> {
+    let mut written: Vec<&str> = Vec::new();
+    if opencode {
+        with_written_context(app_config::write_opencode(server), &written, "opencode")?;
+        written.push("opencode");
+    }
+    if claude {
+        with_written_context(app_config::write_claude(server), &written, "Claude Desktop")?;
+        written.push("Claude Desktop");
+    }
+    if claudecode {
+        with_written_context(app_config::write_claude_code(server), &written, "claude code")?;
+    }
+    Ok(())
+}
+
+/// Wrap `result` so a failure mentions the app configs that were already
+/// written (no context line when none were yet).
+fn with_written_context(result: Result<()>, written: &[&str], app: &str) -> Result<()> {
+    if written.is_empty() {
+        return result;
+    }
+    let context = written
+        .iter()
+        .map(|name| format!("{name} config was already written"))
+        .chain(std::iter::once(format!("{app} failed")))
+        .collect::<Vec<String>>()
+        .join("; ");
+    result.with_context(|| context)
+}
+
+/// Build the [`config::Server`] for the entry this `add` proposed — the same
+/// data written to servers.yaml — so the app-config writers don't need to
+/// re-load and re-validate the whole config (where an unrelated invalid
+/// sibling entry would fail the add after the servers.yaml write).
+///
+/// The proposed entry only ever carries command/args/cwd/transport/url, and
+/// its `cwd` comes from `current_dir()` (absolute, never `~`-prefixed), so
+/// this mirrors what `config::load_config` would produce for it.
+fn server_from_entry(server_name: &str, entry: &[(String, EntryValue)]) -> config::Server {
+    let field = |key: &str| entry.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let command = match field("command") {
+        Some(EntryValue::Str(command)) => command.clone(),
+        _ => unreachable!("the proposed entry always carries a command"),
+    };
+    let args = match field("args") {
+        Some(EntryValue::List(args)) => args.clone(),
+        _ => Vec::new(),
+    };
+    let cwd = match field("cwd") {
+        Some(EntryValue::Str(cwd)) if !cwd.is_empty() => Some(cwd.clone()),
+        _ => None,
+    };
+    let transport = match field("transport") {
+        Some(EntryValue::Str(transport)) => transport.clone(),
+        _ => config::DEFAULT_TRANSPORT.to_string(),
+    };
+    let url = match field("url") {
+        Some(EntryValue::Str(url)) if !url.is_empty() => Some(url.clone()),
+        _ => None,
+    };
+    config::Server {
+        name: server_name.to_string(),
+        command,
+        args,
+        cwd,
+        // The proposed entry never carries env vars.
+        env: indexmap::IndexMap::new(),
+        transport,
+        url,
+    }
 }

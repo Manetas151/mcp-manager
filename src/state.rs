@@ -101,8 +101,7 @@ pub fn pid_of(entry: Option<&Value>) -> Option<i64> {
 /// built (callers then treat pids as non-zombies).
 pub fn process_snapshot() -> Option<sysinfo::System> {
     sysinfo::System::new_with_specifics(
-        sysinfo::RefreshKind::nothing()
-            .with_processes(sysinfo::ProcessRefreshKind::nothing()),
+        sysinfo::RefreshKind::nothing().with_processes(sysinfo::ProcessRefreshKind::nothing()),
     )
     .ok()
 }
@@ -165,9 +164,7 @@ fn is_zombie(pid: i64, system: Option<&sysinfo::System>) -> bool {
 pub fn prune_stale_with(state: &State, system: Option<&sysinfo::System>) -> State {
     state
         .iter()
-        .filter(|(_, entry)| {
-            pid_of(Some(*entry)).is_some_and(|pid| is_alive_in(pid, system))
-        })
+        .filter(|(_, entry)| pid_of(Some(*entry)).is_some_and(|pid| is_alive_in(pid, system)))
         .map(|(name, entry)| (name.clone(), entry.clone()))
         .collect()
 }
